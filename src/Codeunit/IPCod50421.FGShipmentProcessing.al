@@ -38,7 +38,7 @@ codeunit 50421 "IP FG Shipment Processing"
             SetSourceDocument(MovementHeader, TransferHeader."No.", false);
             MovementLogMgt.LogMovement(MovementHeader, "IP Integration Event Type"::"FG Transfer Order", "IP Integration Status"::Success,
                 StrSubstNo(ExistingTOTxt, TransferHeader."No.", TransferHeader."Transfer-from Code"), '');
-            // The payload quantity wins: the TO's open quantity per item is set to the shipped quantity.
+            // When ICR ships more than the TO has open, the TO quantity is raised to the shipped quantity.
             UpdateQuantitiesToPayload(MovementHeader, TransferHeader);
         end else begin
             CreateTransferOrder(MovementHeader, FillerSetup, TransferHeader);
@@ -78,8 +78,8 @@ codeunit 50421 "IP FG Shipment Processing"
 
     /// <summary>
     /// Looks for an existing Transfer Order from the filler location with the same items as the
-    /// payload (open, not yet shipped lines). Quantities do not have to match: they are updated to the
-    /// payload quantity afterwards. Direct transfers are skipped, because they would bypass the
+    /// payload (open, not yet shipped lines). Quantities do not have to match: a lower TO quantity is
+    /// raised to the payload quantity afterwards. Direct transfers are skipped, because they would bypass the
     /// Difarco receipt.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Find existing Transfer Order that matches: Transfer from, Item(s))
@@ -231,7 +231,7 @@ codeunit 50421 "IP FG Shipment Processing"
 
     /// <summary>
     /// True when the Transfer Order has open lines for exactly the same items as the payload.
-    /// The quantity is not compared; UpdateQuantitiesToPayload aligns it.
+    /// The quantity is not compared; UpdateQuantitiesToPayload raises it when the payload ships more.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Find existing Transfer Order that matches)
     local procedure TransferOrderMatches(TransferHeader: Record "Transfer Header"; MovementQty: Dictionary of [Code[20], Decimal]): Boolean
@@ -260,10 +260,11 @@ codeunit 50421 "IP FG Shipment Processing"
     end;
 
     /// <summary>
-    /// Sets the open (not yet shipped) quantity per item on the matched Transfer Order to the payload
-    /// quantity. Example: TO has 3 open, payload ships 5, so the TO line becomes 5 open; TO has 5 open,
-    /// payload ships 3, so it becomes 3 open. A released TO is reopened first, because quantities can
-    /// only change on an open TO; shipment posting releases it again.
+    /// Raises the open (not yet shipped) quantity per item on the matched Transfer Order when the
+    /// payload ships more. Example: TO has 3 open, payload ships 5, so the TO line becomes 5 open.
+    /// The quantity is never lowered: TO has 5 open, payload ships 3, so 3 is shipped and 2 stay open.
+    /// A released TO is reopened first, because quantities can only change on an open TO; shipment
+    /// posting releases it again.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Transfer Order quantity updated to the payload quantity)
     local procedure UpdateQuantitiesToPayload(MovementHeader: Record "IP ICR Inbound Entry Header"; var TransferHeader: Record "Transfer Header")
@@ -278,10 +279,11 @@ codeunit 50421 "IP FG Shipment Processing"
         foreach ItemNo in MovementQty.Keys() do begin
             OpenBase := GetOpenQtyBase(TransferHeader."No.", ItemNo);
             DiffBase := MovementQty.Get(ItemNo) - OpenBase;
-            if DiffBase <> 0 then begin
+            // Only increase: when the payload ships less, the rest stays open on the TO.
+            if DiffBase > 0 then begin
                 if TransferHeader.Status <> TransferHeader.Status::Open then
                     ReleaseTransferDocument.Reopen(TransferHeader);
-                ChangeLineQuantities(TransferHeader."No.", ItemNo, DiffBase);
+                IncreaseLineQuantity(TransferHeader."No.", ItemNo, DiffBase);
                 MovementLogMgt.LogMovement(MovementHeader, "IP Integration Event Type"::"FG Transfer Order", "IP Integration Status"::Success,
                     StrSubstNo(QtyUpdatedTxt, ItemNo, TransferHeader."No.", OpenBase, MovementQty.Get(ItemNo)), '');
             end;
@@ -290,38 +292,21 @@ codeunit 50421 "IP FG Shipment Processing"
     end;
 
     /// <summary>
-    /// Changes the quantity of an item on the Transfer Order by DiffBase (base unit of measure).
-    /// More: added to the last open line of the item. Less: taken from the open quantity of the
-    /// lines, last line first; shipped quantity is never reduced.
+    /// Adds AddBase (base unit of measure) to the quantity of the last open line of the item on the
+    /// Transfer Order.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Transfer Order quantity updated to the payload quantity)
-    local procedure ChangeLineQuantities(TransferOrderNo: Code[20]; ItemNo: Code[20]; DiffBase: Decimal)
+    local procedure IncreaseLineQuantity(TransferOrderNo: Code[20]; ItemNo: Code[20]; AddBase: Decimal)
     var
         TransferLine: Record "Transfer Line";
-        ReduceBase: Decimal;
     begin
         TransferLine.SetRange("Document No.", TransferOrderNo);
         TransferLine.SetRange("Derived From Line No.", 0);
         TransferLine.SetRange("Item No.", ItemNo);
         TransferLine.SetFilter("Outstanding Qty. (Base)", '>0');
-        if DiffBase > 0 then begin
-            TransferLine.FindLast();
-            TransferLine.Validate(Quantity, TransferLine.Quantity + Round(DiffBase / TransferLine."Qty. per Unit of Measure", 0.00001));
-            TransferLine.Modify(true);
-            exit;
-        end;
-
-        DiffBase := -DiffBase;
-        TransferLine.Ascending(false);
-        if TransferLine.FindSet(true) then
-            repeat
-                ReduceBase := TransferLine."Outstanding Qty. (Base)";
-                if ReduceBase > DiffBase then
-                    ReduceBase := DiffBase;
-                TransferLine.Validate(Quantity, TransferLine.Quantity - Round(ReduceBase / TransferLine."Qty. per Unit of Measure", 0.00001));
-                TransferLine.Modify(true);
-                DiffBase -= ReduceBase;
-            until (TransferLine.Next() = 0) or (DiffBase <= 0);
+        TransferLine.FindLast();
+        TransferLine.Validate(Quantity, TransferLine.Quantity + Round(AddBase / TransferLine."Qty. per Unit of Measure", 0.00001));
+        TransferLine.Modify(true);
     end;
 
     /// <summary>
