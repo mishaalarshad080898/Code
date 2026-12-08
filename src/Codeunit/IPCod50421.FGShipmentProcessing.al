@@ -170,7 +170,7 @@ codeunit 50421 "IP FG Shipment Processing"
             TransferLine.SetRange("Item No.", MovementLine."Item No.");
             if TransferLine.FindSet(true) then
                 repeat
-                    OpenBase := TransferLine."Outstanding Qty. (Base)" - TransferLine."Qty. to Ship (Base)";
+                    OpenBase := GetLineOpenBase(TransferLine) - TransferLine."Qty. to Ship (Base)";
                     if OpenBase > 0 then begin
                         TakeBase := OpenBase;
                         if TakeBase > RemainingBase then
@@ -243,12 +243,14 @@ codeunit 50421 "IP FG Shipment Processing"
         TransferLine.SetRange("Document No.", TransferHeader."No.");
         TransferLine.SetRange("Derived From Line No.", 0);
         TransferLine.SetFilter("Item No.", '<>%1', '');
-        TransferLine.SetFilter("Outstanding Qty. (Base)", '>0');
         if not TransferLine.FindSet() then
             exit(false);
         repeat
-            AddQuantity(TransferQty, TransferLine."Item No.", TransferLine."Outstanding Qty. (Base)");
+            if GetLineOpenBase(TransferLine) > 0 then
+                AddQuantity(TransferQty, TransferLine."Item No.", GetLineOpenBase(TransferLine));
         until TransferLine.Next() = 0;
+        if TransferQty.Count() = 0 then
+            exit(false);
 
         if TransferQty.Count() <> MovementQty.Count() then
             exit(false);
@@ -292,7 +294,7 @@ codeunit 50421 "IP FG Shipment Processing"
     end;
 
     /// <summary>
-    /// Adds AddBase (base unit of measure) to the quantity of the last open line of the item on the
+    /// Adds AddBase (base unit of measure) to the quantity of the last line of the item on the
     /// Transfer Order.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Transfer Order quantity updated to the payload quantity)
@@ -303,7 +305,6 @@ codeunit 50421 "IP FG Shipment Processing"
         TransferLine.SetRange("Document No.", TransferOrderNo);
         TransferLine.SetRange("Derived From Line No.", 0);
         TransferLine.SetRange("Item No.", ItemNo);
-        TransferLine.SetFilter("Outstanding Qty. (Base)", '>0');
         TransferLine.FindLast();
         TransferLine.Validate(Quantity, TransferLine.Quantity + Round(AddBase / TransferLine."Qty. per Unit of Measure", 0.00001));
         TransferLine.Modify(true);
@@ -317,12 +318,27 @@ codeunit 50421 "IP FG Shipment Processing"
     local procedure GetOpenQtyBase(TransferOrderNo: Code[20]; ItemNo: Code[20]): Decimal
     var
         TransferLine: Record "Transfer Line";
+        OpenBase: Decimal;
     begin
         TransferLine.SetRange("Document No.", TransferOrderNo);
         TransferLine.SetRange("Derived From Line No.", 0);
         TransferLine.SetRange("Item No.", ItemNo);
-        TransferLine.CalcSums("Outstanding Qty. (Base)");
-        exit(TransferLine."Outstanding Qty. (Base)");
+        if TransferLine.FindSet() then
+            repeat
+                OpenBase += GetLineOpenBase(TransferLine);
+            until TransferLine.Next() = 0;
+        exit(OpenBase);
+    end;
+
+    /// <summary>
+    /// Open (not yet shipped) quantity of one Transfer Order line in the base unit of measure:
+    /// Quantity (Base) - Qty. Shipped (Base). Calculated here instead of reading
+    /// Outstanding Qty. (Base), which did not always hold the open quantity.
+    /// </summary>
+    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Quantity)
+    local procedure GetLineOpenBase(TransferLine: Record "Transfer Line"): Decimal
+    begin
+        exit(TransferLine."Quantity (Base)" - TransferLine."Qty. Shipped (Base)");
     end;
 
     /// <summary>
