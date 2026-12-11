@@ -97,21 +97,18 @@ codeunit 50422 "IP Transfer Phantom Lot Mgt"
     end;
 
     /// <summary>
-    /// Returns true when the item has lot-specific item tracking.
+    /// Returns true when the item's Item Tracking Code is LOTONLY (the only code that gets lot XXXX).
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Phantom Lot configuration)
     procedure IsLotTracked(ItemNo: Code[20]): Boolean
     var
         Item: Record Item;
-        ItemTrackingCode: Record "Item Tracking Code";
+        LotOnlyTok: Label 'LOTONLY', Locked = true;
     begin
+        // Lot rule: lot XXXX applies only to items whose Item Tracking Code is LOTONLY.
         if not Item.Get(ItemNo) then
             exit(false);
-        if Item."Item Tracking Code" = '' then
-            exit(false);
-        if not ItemTrackingCode.Get(Item."Item Tracking Code") then
-            exit(false);
-        exit(ItemTrackingCode."Lot Specific Tracking");
+        exit(Item."Item Tracking Code" = LotOnlyTok);
     end;
 
     /// <summary>

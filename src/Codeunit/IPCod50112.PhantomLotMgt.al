@@ -24,8 +24,8 @@ codeunit 50112 "IP Phantom Lot Mgt"
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - Lot rule: always XXXX for lot-tracked items
     procedure IsPhantomLotApplicable(ItemNo: Code[20]): Boolean
     begin
-        // Business rule: physical lots are never used. Every lot-tracked item (lot-specific Item
-        // Tracking Code, e.g. LOTONLY) always uses the phantom lot (XXXX).
+        // Business rule: physical lots are never used. Every item with Item Tracking Code LOTONLY
+        // always uses the phantom lot (XXXX).
         exit(IsLotTracked(ItemNo));
     end;
 
@@ -107,21 +107,18 @@ codeunit 50112 "IP Phantom Lot Mgt"
     end;
 
     /// <summary>
-    /// Returns true when the item has lot-specific item tracking.
+    /// Returns true when the item's Item Tracking Code is LOTONLY (the only code that gets lot XXXX).
     /// </summary>
     /// Comment - Functional Design Document for ICR-MRP integration v3 - 5.10 Phantom Lot Assignment
     local procedure IsLotTracked(ItemNo: Code[20]): Boolean
     var
         Item: Record Item;
-        ItemTrackingCode: Record "Item Tracking Code";
+        LotOnlyTok: Label 'LOTONLY', Locked = true;
     begin
+        // Lot rule: lot XXXX applies only to items whose Item Tracking Code is LOTONLY.
         if not Item.Get(ItemNo) then
             exit(false);
-        if Item."Item Tracking Code" = '' then
-            exit(false);
-        if not ItemTrackingCode.Get(Item."Item Tracking Code") then
-            exit(false);
-        exit(ItemTrackingCode."Lot Specific Tracking");
+        exit(Item."Item Tracking Code" = LotOnlyTok);
     end;
 
     /// <summary>
