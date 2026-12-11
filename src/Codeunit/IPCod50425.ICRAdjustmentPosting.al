@@ -65,6 +65,8 @@ codeunit 50425 "IP ICR Adjustment Posting"
         ItemJournalLine.SetRange("Journal Template Name", FillerSetup."Adj. Jnl. Template Name");
         ItemJournalLine.SetRange("Journal Batch Name", FillerSetup."Adj. Jnl. Batch Name");
         ItemJournalLine.FindFirst();
+        // No commit inside posting: if it fails, the Processed status is rolled back with it.
+        ItemJnlPostBatch.SetSuppressCommit(true);
         ItemJnlPostBatch.Run(ItemJournalLine);
 
         MovementHeader.Get(MovementHeader."Entry No.");

@@ -63,6 +63,8 @@ codeunit 50420 "IP Raw Material Receipt"
         PurchaseHeader.Modify(true);
 
         MarkProcessed(MovementHeader);
+        // No commit inside posting: if it fails, the Processed status is rolled back with it.
+        PurchPost.SetSuppressCommit(true);
         PurchPost.Run(PurchaseHeader);
 
         MovementHeader.Get(MovementHeader."Entry No.");
@@ -118,6 +120,8 @@ codeunit 50420 "IP Raw Material Receipt"
         TransferHeader.Modify(true);
 
         MarkProcessed(MovementHeader);
+        // No commit inside posting: if it fails, the Processed status is rolled back with it.
+        TransferPostReceipt.SetSuppressCommit(true);
         TransferPostReceipt.SetHideValidationDialog(true);
         TransferPostReceipt.Run(TransferHeader);
 
@@ -158,8 +162,8 @@ codeunit 50420 "IP Raw Material Receipt"
 
     /// <summary>
     /// Marks the entry Processed and its receipt step (header and lines) as posted before the posting
-    /// runs. Standard posting commits, so the flags and the receipt are committed together; a failed
-    /// posting rolls both back.
+    /// runs. Posting runs with SetSuppressCommit(true), so the flags and the receipt are committed
+    /// together by the caller; a failed posting rolls both back.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 5.2 Integration Assumptions (2) Duplicate transaction prevention is required
     local procedure MarkProcessed(var MovementHeader: Record "IP ICR Inbound Entry Header")

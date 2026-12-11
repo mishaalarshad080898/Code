@@ -58,12 +58,14 @@ codeunit 50421 "IP FG Shipment Processing"
         TransferHeader."IP ICR Inbound Entry No." := MovementHeader."Entry No.";
         TransferHeader.Modify(true);
 
-        // Marked Processed before posting: the shipment posting commits status and shipment together.
+        // Marked Processed before posting; posting runs without its own commit, so status and shipment are saved together.
         MovementHeader.Status := MovementHeader.Status::Processed;
         MovementHeader."Processed At" := CurrentDateTime();
         MovementHeader."Error Message" := '';
         MovementHeader.Modify();
 
+        // No commit inside posting: if it fails, the Processed status is rolled back with it.
+        TransferPostShipment.SetSuppressCommit(true);
         TransferPostShipment.SetHideValidationDialog(true);
         TransferPostShipment.Run(TransferHeader);
 
