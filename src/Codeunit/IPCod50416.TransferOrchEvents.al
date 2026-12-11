@@ -58,25 +58,6 @@ codeunit 50416 "IP Transfer Orch. Events"
     end;
 
     /// <summary>
-    /// Before a Transfer Shipment to an integrated filler location is posted, every lot-tracked line
-    /// with a quantity to ship gets lot XXXX (physical lots are never used). The receipt at the filler
-    /// then receives the same lot XXXX.
-    /// </summary>
-    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.2 Transfer Order Shipment to Integrated Filler (Lot rule: always XXXX)
-    [EventSubscriber(ObjectType::Codeunit, Codeunit::"TransferOrder-Post Shipment", 'OnBeforeTransferOrderPostShipment', '', false, false)]
-    local procedure TransferOrderPostShipmentOnBeforePost(var TransferHeader: Record "Transfer Header")
-    var
-        FillerSetup: Record "IP Filler Integration Setup";
-        TransferLotMgt: Codeunit "IP Transfer Phantom Lot Mgt";
-    begin
-        if TransferHeader.IsTemporary() then
-            exit;
-        if not FillerSetup.GetEnabledByLocation(TransferHeader."Transfer-to Code") then
-            exit;
-        TransferLotMgt.AssignTransferShipmentLots(TransferHeader);
-    end;
-
-    /// <summary>
     /// Copies the ICR movement reference to the posted Transfer Shipment header.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Activity is logged) / 3.5 Operational Visibility

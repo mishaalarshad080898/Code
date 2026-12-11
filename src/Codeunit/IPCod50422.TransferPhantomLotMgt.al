@@ -33,24 +33,6 @@ codeunit 50422 "IP Transfer Phantom Lot Mgt"
     end;
 
     /// <summary>
-    /// Assigns lot XXXX to every lot-tracked line of a Transfer Order that has a quantity to ship.
-    /// Used before a raw material Transfer Order to the filler is shipped.
-    /// </summary>
-    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.2 Transfer Order Shipment to Integrated Filler (Lot rule: always XXXX)
-    procedure AssignTransferShipmentLots(TransferHeader: Record "Transfer Header")
-    var
-        TransferLine: Record "Transfer Line";
-    begin
-        TransferLine.SetRange("Document No.", TransferHeader."No.");
-        TransferLine.SetRange("Derived From Line No.", 0);
-        TransferLine.SetFilter("Qty. to Ship (Base)", '>0');
-        if TransferLine.FindSet() then
-            repeat
-                AssignShipmentTracking(TransferLine, '');
-            until TransferLine.Next() = 0;
-    end;
-
-    /// <summary>
     /// Creates the Lot No. Information card for the lot if it is missing, so items that require lot
     /// information on inbound posting still post.
     /// </summary>
