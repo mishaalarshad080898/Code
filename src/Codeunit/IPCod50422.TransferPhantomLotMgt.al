@@ -113,9 +113,9 @@ codeunit 50422 "IP Transfer Phantom Lot Mgt"
     end;
 
     /// <summary>
-    /// Replaces the shipment-side lot tracking of the line with the given lot for Qty. to Ship.
-    /// Unposted tracking with another lot is removed; a reservation against another lot stops
-    /// processing, because it cannot be changed silently.
+    /// Replaces the shipment-side lot tracking of the line with the given lot for Qty. to Ship, then
+    /// adds the matching receipt-side tracking. Unposted shipment tracking with another lot is removed;
+    /// a reservation against another lot stops processing, because it cannot be changed silently.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (before standard posting validation)
     local procedure ReplaceOutboundTracking(TransferLine: Record "Transfer Line"; LotNo: Code[50])
@@ -138,16 +138,52 @@ codeunit 50422 "IP Transfer Phantom Lot Mgt"
             until ReservationEntry.Next() = 0;
 
         QtyToCreateBase := TransferLine."Qty. to Ship (Base)" - ReservedBase;
+        if QtyToCreateBase > 0 then begin
+            ForReservationEntry."Lot No." := LotNo;
+            CreateReservEntry.CreateReservEntryFor(
+                Database::"Transfer Line", 0, TransferLine."Document No.", '', 0, TransferLine."Line No.",
+                TransferLine."Qty. per Unit of Measure", Round(QtyToCreateBase / TransferLine."Qty. per Unit of Measure", 0.00001), QtyToCreateBase,
+                ForReservationEntry);
+            CreateReservEntry.CreateEntry(
+                TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-from Code", TransferLine.Description,
+                0D, TransferLine."Shipment Date", 0, "Reservation Status"::Surplus);
+        end;
+        CreateInboundTracking(TransferLine, LotNo);
+    end;
+
+    /// <summary>
+    /// Creates the receipt-side tracking (Source Subtype 1) with the same lot, as the Item Tracking
+    /// Lines page does for a Transfer Order. Without it the shipment posts with the lot but the receipt
+    /// fails with "You must assign a lot number". Only the missing quantity is added (Qty. in Transit +
+    /// Qty. to Ship - what already exists), so receipt tracking of stock already in transit is kept and
+    /// running it twice does not duplicate it.
+    /// </summary>
+    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.4 Inbound Raw Material Receipt Processing / 6.5 Finished Goods Shipment Processing (receipt of lot XXXX)
+    local procedure CreateInboundTracking(TransferLine: Record "Transfer Line"; LotNo: Code[50])
+    var
+        ReservationEntry: Record "Reservation Entry";
+        ForReservationEntry: Record "Reservation Entry";
+        CreateReservEntry: Codeunit "Create Reserv. Entry";
+        ExistingBase: Decimal;
+        QtyToCreateBase: Decimal;
+    begin
+        FilterTransferTracking(ReservationEntry, TransferLine, 1);
+        ReservationEntry.SetRange("Lot No.", LotNo);
+        ReservationEntry.CalcSums("Quantity (Base)");
+        ExistingBase := Abs(ReservationEntry."Quantity (Base)");
+
+        QtyToCreateBase := TransferLine."Qty. in Transit (Base)" + TransferLine."Qty. to Ship (Base)" - ExistingBase;
         if QtyToCreateBase <= 0 then
             exit;
+
         ForReservationEntry."Lot No." := LotNo;
         CreateReservEntry.CreateReservEntryFor(
-            Database::"Transfer Line", 0, TransferLine."Document No.", '', 0, TransferLine."Line No.",
+            Database::"Transfer Line", 1, TransferLine."Document No.", '', 0, TransferLine."Line No.",
             TransferLine."Qty. per Unit of Measure", Round(QtyToCreateBase / TransferLine."Qty. per Unit of Measure", 0.00001), QtyToCreateBase,
             ForReservationEntry);
         CreateReservEntry.CreateEntry(
-            TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-from Code", TransferLine.Description,
-            0D, TransferLine."Shipment Date", 0, "Reservation Status"::Surplus);
+            TransferLine."Item No.", TransferLine."Variant Code", TransferLine."Transfer-to Code", TransferLine.Description,
+            TransferLine."Receipt Date", 0D, 0, "Reservation Status"::Surplus);
     end;
 
     /// <summary>
