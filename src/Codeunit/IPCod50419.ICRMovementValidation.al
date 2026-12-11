@@ -9,7 +9,6 @@ codeunit 50419 "IP ICR Movement Validation"
 {
     var
         OrchValidation: Codeunit "IP Outbound Orch. Validation";
-        UOMMgt: Codeunit "Unit of Measure Management";
         NoLinesErr: Label 'ICR movement %1 has no lines.', Comment = '%1 = Entry No.';
         UnknownMovementTypeErr: Label 'ICR movement %1 has movement type %2, which is not a known ICR movement type.', Comment = '%1 = Entry No., %2 = MVT_TYPE';
         NotInScopeErr: Label 'ICR movement type %1 is not processed by Inventory Orchestration. Only 030 (Goods Receipt), 311 (Transfer to 3PL), 100 (Positive Adjustment) and 101 (Negative Adjustment) are in scope.', Comment = '%1 = Movement type';
@@ -301,21 +300,6 @@ codeunit 50419 "IP ICR Movement Validation"
             if Location."Use As In-Transit" then
                 Error(LocationInTransitErr, MovementLine."Location Code", MovementLine."Entry No.", MovementHeader."Entry No.");
         until MovementLine.Next() = 0;
-    end;
-
-    /// <summary>
-    /// Converts the movement line quantity to the item's base unit of measure. A blank MEINS means
-    /// the base unit of measure.
-    /// </summary>
-    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Quantity match)
-    procedure GetQuantityBase(MovementLine: Record "IP ICR Inbound Entry Lines"): Decimal
-    var
-        Item: Record Item;
-    begin
-        Item.Get(MovementLine."Item No.");
-        if MovementLine."Unit of Measure" = '' then
-            exit(MovementLine.Qty);
-        exit(Round(MovementLine.Qty * UOMMgt.GetQtyPerUnitOfMeasure(Item, MovementLine."Unit of Measure"), UOMMgt.QtyRndPrecision()));
     end;
 
     /// <summary>

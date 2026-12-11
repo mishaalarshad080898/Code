@@ -12,7 +12,8 @@ codeunit 50421 "IP FG Shipment Processing"
         Validation: Codeunit "IP ICR Movement Validation";
         TransferLotMgt: Codeunit "IP Transfer Phantom Lot Mgt";
         MovementLogMgt: Codeunit "IP ICR Movement Log Mgt";
-        ExistingTOTxt: Label 'Existing Transfer Order %1 matches the shipment (from %2, same items) and is used.', Comment = '%1 = TO No., %2 = Location';
+        ExistingTOTxt: Label 'Existing Transfer Order %1 matches the shipment (from %2, no items outside the payload) and is used.', Comment = '%1 = TO No., %2 = Location';
+        LineAddedTxt: Label 'Item %1 was not on Transfer Order %2. A line for %3 was added to match the ICR shipment.', Comment = '%1 = Item No., %2 = TO No., %3 = Quantity';
         QtyUpdatedTxt: Label 'Open quantity of item %1 on Transfer Order %2 changed from %3 to %4 (base unit of measure) to match the ICR shipment.', Comment = '%1 = Item No., %2 = TO No., %3 = Old open qty, %4 = New open qty';
         CreatedTOTxt: Label 'No matching Transfer Order found. Transfer Order %1 created from %2 to %3.', Comment = '%1 = TO No., %2 = From location, %3 = To location';
         NotAllocatedErr: Label '%1 of item %2 could not be allocated to a line of Transfer Order %3.', Comment = '%1 = Qty, %2 = Item No., %3 = TO No.';
@@ -77,10 +78,9 @@ codeunit 50421 "IP FG Shipment Processing"
     end;
 
     /// <summary>
-    /// Looks for an existing Transfer Order from the filler location with the same items as the
-    /// payload (open, not yet shipped lines). Quantities do not have to match: a lower TO quantity is
-    /// raised to the payload quantity afterwards. Direct transfers are skipped, because they would bypass the
-    /// Difarco receipt.
+    /// Looks for an existing Transfer Order from the filler location whose open (not yet shipped)
+    /// items are all in the payload. Items of the payload that are missing on the TO are added
+    /// afterwards, and a lower TO quantity is raised to the payload quantity.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Find existing Transfer Order that matches: Transfer from, Item(s))
     local procedure FindMatchingTransferOrder(MovementHeader: Record "IP ICR Inbound Entry Header"; FillerSetup: Record "IP Filler Integration Setup"; var TransferHeader: Record "Transfer Header"): Boolean
@@ -89,7 +89,6 @@ codeunit 50421 "IP FG Shipment Processing"
     begin
         GetMovementQuantities(MovementHeader, MovementQty);
         TransferHeader.SetRange("Transfer-from Code", FillerSetup."Filler Location Code");
-        TransferHeader.SetRange("Direct Transfer", false);
         if TransferHeader.FindSet() then
             repeat
                 if TransferOrderMatches(TransferHeader, MovementQty) then
@@ -131,9 +130,7 @@ codeunit 50421 "IP FG Shipment Processing"
             TransferLine.Init();
             TransferLine."Document No." := TransferHeader."No.";
             TransferLine."Line No." := LineNo;
-            TransferLine.Validate("Item No.", MovementLine."Item No.");
-            if MovementLine."Unit of Measure" <> '' then
-                TransferLine.Validate("Unit of Measure Code", MovementLine."Unit of Measure");
+            TransferLine.Validate("Item No.", MovementLine."Item No."); // line uses the item's base unit of measure
             TransferLine.Validate(Quantity, MovementLine.Qty);
             TransferLine."IP Physical Lot No." := MovementLine."Physical Lot No.";
             TransferLine.Insert(true);
@@ -166,7 +163,7 @@ codeunit 50421 "IP FG Shipment Processing"
         MovementLine.SetRange("Inbound Header Entry No.", MovementHeader."Entry No.");
         MovementLine.FindSet();
         repeat
-            RemainingBase := Validation.GetQuantityBase(MovementLine);
+            RemainingBase := MovementLine.Qty; // IP works in the base unit of measure only
             TransferLine.SetRange("Item No.", MovementLine."Item No.");
             if TransferLine.FindSet(true) then
                 repeat
@@ -175,7 +172,7 @@ codeunit 50421 "IP FG Shipment Processing"
                         TakeBase := OpenBase;
                         if TakeBase > RemainingBase then
                             TakeBase := RemainingBase;
-                        TransferLine.Validate("Qty. to Ship", TransferLine."Qty. to Ship" + Round(TakeBase / TransferLine."Qty. per Unit of Measure", 0.00001));
+                        TransferLine.Validate("Qty. to Ship", TransferLine."Qty. to Ship" + TakeBase);
                         if MovementLine."Physical Lot No." <> '' then
                             TransferLine."IP Physical Lot No." := MovementLine."Physical Lot No.";
                         TransferLine.Modify(true);
@@ -225,13 +222,14 @@ codeunit 50421 "IP FG Shipment Processing"
         MovementLine.SetRange("Inbound Header Entry No.", MovementHeader."Entry No.");
         if MovementLine.FindSet() then
             repeat
-                AddQuantity(MovementQty, MovementLine."Item No.", Validation.GetQuantityBase(MovementLine));
+                AddQuantity(MovementQty, MovementLine."Item No.", MovementLine.Qty); // base unit of measure only
             until MovementLine.Next() = 0;
     end;
 
     /// <summary>
-    /// True when the Transfer Order has open lines for exactly the same items as the payload.
-    /// The quantity is not compared; UpdateQuantitiesToPayload raises it when the payload ships more.
+    /// True when every item open on the Transfer Order is also in the payload (the TO has no extra
+    /// items). Payload items missing on the TO are allowed: UpdateQuantitiesToPayload adds a line for
+    /// them. The quantity is not compared; UpdateQuantitiesToPayload raises it when the payload ships more.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Find existing Transfer Order that matches)
     local procedure TransferOrderMatches(TransferHeader: Record "Transfer Header"; MovementQty: Dictionary of [Code[20], Decimal]): Boolean
@@ -252,10 +250,8 @@ codeunit 50421 "IP FG Shipment Processing"
         if TransferQty.Count() = 0 then
             exit(false);
 
-        if TransferQty.Count() <> MovementQty.Count() then
-            exit(false);
-        foreach ItemNo in MovementQty.Keys() do begin
-            if not TransferQty.ContainsKey(ItemNo) then
+        foreach ItemNo in TransferQty.Keys() do begin
+            if not MovementQty.ContainsKey(ItemNo) then
                 exit(false);
         end;
         exit(true);
@@ -264,6 +260,7 @@ codeunit 50421 "IP FG Shipment Processing"
     /// <summary>
     /// Raises the open (not yet shipped) quantity per item on the matched Transfer Order when the
     /// payload ships more. Example: TO has 3 open, payload ships 5, so the TO line becomes 5 open.
+    /// A payload item that is not on the TO gets a new line with the payload quantity.
     /// The quantity is never lowered: TO has 5 open, payload ships 3, so 3 is shipped and 2 stay open.
     /// A released TO is reopened first, because quantities can only change on an open TO; shipment
     /// posting releases it again.
@@ -285,9 +282,15 @@ codeunit 50421 "IP FG Shipment Processing"
             if DiffBase > 0 then begin
                 if TransferHeader.Status <> TransferHeader.Status::Open then
                     ReleaseTransferDocument.Reopen(TransferHeader);
-                IncreaseLineQuantity(TransferHeader."No.", ItemNo, DiffBase);
-                MovementLogMgt.LogMovement(MovementHeader, "IP Integration Event Type"::"FG Transfer Order", "IP Integration Status"::Success,
-                    StrSubstNo(QtyUpdatedTxt, ItemNo, TransferHeader."No.", OpenBase, MovementQty.Get(ItemNo)), '');
+                if HasItemLine(TransferHeader."No.", ItemNo) then begin
+                    IncreaseLineQuantity(TransferHeader."No.", ItemNo, DiffBase);
+                    MovementLogMgt.LogMovement(MovementHeader, "IP Integration Event Type"::"FG Transfer Order", "IP Integration Status"::Success,
+                        StrSubstNo(QtyUpdatedTxt, ItemNo, TransferHeader."No.", OpenBase, MovementQty.Get(ItemNo)), '');
+                end else begin
+                    AddItemLine(MovementHeader, TransferHeader."No.", ItemNo, DiffBase);
+                    MovementLogMgt.LogMovement(MovementHeader, "IP Integration Event Type"::"FG Transfer Order", "IP Integration Status"::Success,
+                        StrSubstNo(LineAddedTxt, ItemNo, TransferHeader."No.", DiffBase), '');
+                end;
             end;
         end;
         TransferHeader.Get(TransferHeader."No.");
@@ -306,8 +309,50 @@ codeunit 50421 "IP FG Shipment Processing"
         TransferLine.SetRange("Derived From Line No.", 0);
         TransferLine.SetRange("Item No.", ItemNo);
         TransferLine.FindLast();
-        TransferLine.Validate(Quantity, TransferLine.Quantity + Round(AddBase / TransferLine."Qty. per Unit of Measure", 0.00001));
+        TransferLine.Validate(Quantity, TransferLine.Quantity + AddBase);
         TransferLine.Modify(true);
+    end;
+
+    /// <summary>
+    /// True when the Transfer Order has a line for the item.
+    /// </summary>
+    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Transfer Order missing an item)
+    local procedure HasItemLine(TransferOrderNo: Code[20]; ItemNo: Code[20]): Boolean
+    var
+        TransferLine: Record "Transfer Line";
+    begin
+        TransferLine.SetRange("Document No.", TransferOrderNo);
+        TransferLine.SetRange("Derived From Line No.", 0);
+        TransferLine.SetRange("Item No.", ItemNo);
+        exit(not TransferLine.IsEmpty());
+    end;
+
+    /// <summary>
+    /// Adds a line for an item that is in the payload but not on the Transfer Order, with the
+    /// payload quantity in the item's base unit of measure. The physical filler lot of the payload
+    /// line is kept on it for audit visibility.
+    /// </summary>
+    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (Transfer Order missing an item: add line)
+    local procedure AddItemLine(MovementHeader: Record "IP ICR Inbound Entry Header"; TransferOrderNo: Code[20]; ItemNo: Code[20]; Qty: Decimal)
+    var
+        TransferLine: Record "Transfer Line";
+        LastTransferLine: Record "Transfer Line";
+        MovementLine: Record "IP ICR Inbound Entry Lines";
+    begin
+        LastTransferLine.SetRange("Document No.", TransferOrderNo);
+        if LastTransferLine.FindLast() then;
+
+        TransferLine.Init();
+        TransferLine."Document No." := TransferOrderNo;
+        TransferLine."Line No." := LastTransferLine."Line No." + 10000;
+        TransferLine.Validate("Item No.", ItemNo);
+        TransferLine.Validate(Quantity, Qty);
+        MovementLine.SetRange("Inbound Header Entry No.", MovementHeader."Entry No.");
+        MovementLine.SetRange("Item No.", ItemNo);
+        MovementLine.SetFilter("Physical Lot No.", '<>%1', '');
+        if MovementLine.FindFirst() then
+            TransferLine."IP Physical Lot No." := MovementLine."Physical Lot No.";
+        TransferLine.Insert(true);
     end;
 
     /// <summary>
