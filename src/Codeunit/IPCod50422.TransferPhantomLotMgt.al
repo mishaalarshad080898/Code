@@ -1,20 +1,16 @@
 /// <summary>
-/// Item tracking on Transfer Orders for Inventory Orchestration. For covered finished goods with
-/// Phantom Lot enabled (ADO 1507) the Transfer Shipment quantity is tracked with the universal
-/// phantom lot (XXXX) before standard posting validation; a physical lot in the payload is ignored
-/// for BC tracking and never raises a mismatch. With Phantom Lot disabled, or for items that are not
-/// covered, standard lot processing is unchanged.
+/// Item tracking on Transfer Orders for Inventory Orchestration. Physical lots are never used:
+/// every lot-tracked item is tracked with the phantom lot (XXXX) before standard posting
+/// validation. A physical lot in the payload is kept for audit only.
 /// </summary>
 /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.5 Finished Goods Shipment Processing (ADO 1507 Phantom Lot) / 3.2 Core Behavior
 codeunit 50422 "IP Transfer Phantom Lot Mgt"
 {
     var
         PhantomLotMgt: Codeunit "IP Phantom Lot Mgt";
-        PhantomNotEnabledErr: Label 'The shipment payload reports phantom lot %1 for item %2, but Phantom Lot is not enabled on Company Information or the item is not Phantom Lot Covered.', Comment = '%1 = Lot No., %2 = Item No.';
         NotAvailableErr: Label 'Only %1 of item %2 is available under lot %3 at location %4, but %5 must be shipped.', Comment = '%1 = Available qty, %2 = Item No., %3 = Lot No., %4 = Location, %5 = Qty to ship';
         ReservedConflictErr: Label 'Transfer Order %1 line %2 is reserved against lot %3. Remove the reservation before lot %4 can be assigned.', Comment = '%1 = TO No., %2 = Line No., %3 = Reserved lot, %4 = Lot to assign';
         PhantomAssignedTxt: Label 'Phantom lot %1 assigned to %2 of item %3 on Transfer Order %4 line %5. Filler lot %6 kept for audit only.', Comment = '%1 = Phantom lot, %2 = Qty, %3 = Item, %4 = TO No., %5 = Line No., %6 = Physical lot';
-        PhysicalAssignedTxt: Label 'Lot %1 assigned to %2 of item %3 on Transfer Order %4 line %5 (standard lot processing).', Comment = '%1 = Lot, %2 = Qty, %3 = Item, %4 = TO No., %5 = Line No.';
 
     /// <summary>
     /// Assigns the shipment item tracking of a Transfer Order line for its Qty. to Ship. Covered FG
@@ -27,23 +23,49 @@ codeunit 50422 "IP Transfer Phantom Lot Mgt"
     var
         LotNo: Code[50];
     begin
-        if PhantomLotMgt.IsPhantomLotApplicable(TransferLine."Item No.") then begin
-            PhantomLotMgt.CheckConfiguration(TransferLine."Item No.");
-            LotNo := PhantomLotMgt.GetPhantomLotNo();
-            CheckLotAvailability(TransferLine, LotNo);
-            ReplaceOutboundTracking(TransferLine, LotNo);
-            exit(StrSubstNo(PhantomAssignedTxt, LotNo, TransferLine."Qty. to Ship", TransferLine."Item No.", TransferLine."Document No.", TransferLine."Line No.", PhysicalLotNo));
-        end;
-
-        if PhysicalLotNo = '' then
-            exit('');
-        if PhysicalLotNo = PhantomLotMgt.GetPhantomLotNo() then
-            Error(PhantomNotEnabledErr, PhysicalLotNo, TransferLine."Item No.");
+        // Lot rule: physical lots are never used; a lot-tracked item always ships under XXXX.
         if not IsLotTracked(TransferLine."Item No.") then
             exit('');
-        CheckLotAvailability(TransferLine, PhysicalLotNo);
-        ReplaceOutboundTracking(TransferLine, PhysicalLotNo);
-        exit(StrSubstNo(PhysicalAssignedTxt, PhysicalLotNo, TransferLine."Qty. to Ship", TransferLine."Item No.", TransferLine."Document No.", TransferLine."Line No."));
+        LotNo := PhantomLotMgt.GetPhantomLotNo();
+        CheckLotAvailability(TransferLine, LotNo);
+        ReplaceOutboundTracking(TransferLine, LotNo);
+        exit(StrSubstNo(PhantomAssignedTxt, LotNo, TransferLine."Qty. to Ship", TransferLine."Item No.", TransferLine."Document No.", TransferLine."Line No.", PhysicalLotNo));
+    end;
+
+    /// <summary>
+    /// Assigns lot XXXX to every lot-tracked line of a Transfer Order that has a quantity to ship.
+    /// Used before a raw material Transfer Order to the filler is shipped.
+    /// </summary>
+    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 6.2 Transfer Order Shipment to Integrated Filler (Lot rule: always XXXX)
+    procedure AssignTransferShipmentLots(TransferHeader: Record "Transfer Header")
+    var
+        TransferLine: Record "Transfer Line";
+    begin
+        TransferLine.SetRange("Document No.", TransferHeader."No.");
+        TransferLine.SetRange("Derived From Line No.", 0);
+        TransferLine.SetFilter("Qty. to Ship (Base)", '>0');
+        if TransferLine.FindSet() then
+            repeat
+                AssignShipmentTracking(TransferLine, '');
+            until TransferLine.Next() = 0;
+    end;
+
+    /// <summary>
+    /// Creates the Lot No. Information card for the lot if it is missing, so items that require lot
+    /// information on inbound posting still post.
+    /// </summary>
+    /// Comment - Functional Design Document for ICR - Inventory Orchestration - Lot rule: always XXXX
+    procedure EnsureLotNoInformation(ItemNo: Code[20]; VariantCode: Code[10]; LotNo: Code[50])
+    var
+        LotNoInformation: Record "Lot No. Information";
+    begin
+        if LotNoInformation.Get(ItemNo, VariantCode, LotNo) then
+            exit;
+        LotNoInformation.Init();
+        LotNoInformation."Item No." := ItemNo;
+        LotNoInformation."Variant Code" := VariantCode;
+        LotNoInformation."Lot No." := LotNo;
+        LotNoInformation.Insert(true);
     end;
 
     /// <summary>

@@ -11,6 +11,7 @@ codeunit 50420 "IP Raw Material Receipt"
     var
         MovementLogMgt: Codeunit "IP ICR Movement Log Mgt";
         LotMgt: Codeunit "IP Transfer Phantom Lot Mgt";
+        PhantomLotMgt: Codeunit "IP Phantom Lot Mgt";
         PurchaseReceiptPostedTxt: Label 'Purchase receipt %1 posted for Purchase Order %2 from ICR movement %3.', Comment = '%1 = Receipt No., %2 = PO No., %3 = Entry No.';
         TransferReceiptPostedTxt: Label 'Transfer receipt %1 posted for Transfer Order %2 from ICR movement %3.', Comment = '%1 = Receipt No., %2 = TO No., %3 = Entry No.';
         LineReceivedTxt: Label '%1 %2 of item %3 received on line %4.', Comment = '%1 = Quantity, %2 = UoM, %3 = Item No., %4 = Line No.';
@@ -109,7 +110,7 @@ codeunit 50420 "IP Raw Material Receipt"
         TransferLine.SetFilter("Qty. to Receive (Base)", '>0');
         if TransferLine.FindSet() then
             repeat
-                LotMgt.SetInboundTransferQtyToHandle(TransferLine, GetPhysicalLot(MovementHeader, TransferLine."Line No."));
+                LotMgt.SetInboundTransferQtyToHandle(TransferLine, PhantomLotMgt.GetPhantomLotNo());
             until TransferLine.Next() = 0;
 
         TransferHeader.Get(TransferHeader."No.");
@@ -129,9 +130,8 @@ codeunit 50420 "IP Raw Material Receipt"
     end;
 
     /// <summary>
-    /// Raw-material lot tracking stays unchanged: when the item is lot tracked and the filler reports
-    /// the physical lot, that lot is assigned to the received quantity of the PO line. Phantom Lot
-    /// (ADO 1507) never applies to raw materials and components.
+    /// Lot rule: physical lots are never used. When the item is lot tracked, the received quantity of
+    /// the PO line is always tracked with lot XXXX.
     /// </summary>
     /// Comment - Functional Design Document for ICR - Inventory Orchestration - 3.2 Core Behavior (Raw-material and component lot tracking remains unchanged)
     local procedure AssignPurchaseLot(PurchaseLine: Record "Purchase Line"; MovementLine: Record "IP ICR Inbound Entry Lines")
@@ -139,13 +139,15 @@ codeunit 50420 "IP Raw Material Receipt"
         ForReservationEntry: Record "Reservation Entry";
         CreateReservEntry: Codeunit "Create Reserv. Entry";
         QtyBase: Decimal;
+        LotNo: Code[50];
     begin
-        if MovementLine."Physical Lot No." = '' then
-            exit;
+        // Lot rule: physical lots are never used; a lot-tracked item is always received under XXXX.
         if not LotMgt.IsLotTracked(PurchaseLine."No.") then
             exit;
+        LotNo := PhantomLotMgt.GetPhantomLotNo();
+        LotMgt.EnsureLotNoInformation(PurchaseLine."No.", PurchaseLine."Variant Code", LotNo);
         QtyBase := Round(MovementLine.Qty * PurchaseLine."Qty. per Unit of Measure", 0.00001);
-        ForReservationEntry."Lot No." := MovementLine."Physical Lot No.";
+        ForReservationEntry."Lot No." := LotNo;
         CreateReservEntry.CreateReservEntryFor(
             Database::"Purchase Line", PurchaseLine."Document Type".AsInteger(), PurchaseLine."Document No.", '', 0, PurchaseLine."Line No.",
             PurchaseLine."Qty. per Unit of Measure", MovementLine.Qty, QtyBase, ForReservationEntry);
@@ -187,22 +189,6 @@ codeunit 50420 "IP Raw Material Receipt"
                 MovementLogMgt.LogMovementLine(MovementHeader, MovementLine, EventType, "IP Integration Status"::Success,
                     StrSubstNo(LineReceivedTxt, MovementLine.Qty, MovementLine."Unit of Measure", MovementLine."Item No.", MovementLine."Item Line No"), '');
             until MovementLine.Next() = 0;
-    end;
-
-    /// <summary>
-    /// Returns the physical lot reported for a BC line, if any.
-    /// </summary>
-    /// Comment - Functional Design Document for ICR - Inventory Orchestration - 3.2 Core Behavior (physical lot where required)
-    local procedure GetPhysicalLot(MovementHeader: Record "IP ICR Inbound Entry Header"; LineNo: Integer): Code[50]
-    var
-        MovementLine: Record "IP ICR Inbound Entry Lines";
-    begin
-        MovementLine.SetRange("Inbound Header Entry No.", MovementHeader."Entry No.");
-        MovementLine.SetRange("Item Line No", LineNo);
-        MovementLine.SetFilter("Physical Lot No.", '<>%1', '');
-        if MovementLine.FindFirst() then
-            exit(MovementLine."Physical Lot No.");
-        exit('');
     end;
 
     /// <summary>

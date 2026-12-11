@@ -9,6 +9,7 @@ codeunit 50113 "IP Scrap Posting"
 {
     var
         LogMgt: Codeunit "IP Filler Integration Log Mgt";
+        PhantomLotMgt: Codeunit "IP Phantom Lot Mgt";
         BatchNotEmptyErr: Label 'Item Journal Batch %1 %2 has lines that do not belong to this inbound entry. Post or delete them before scrap can be auto-posted.', Comment = '%1 = Template, %2 = Batch';
         ScrapPostedTxt: Label '%1 scrap line(s) posted from Item Journal Batch %2.', Comment = '%1 = Number of lines, %2 = Batch name';
         ScrapStagedTxt: Label '%1 scrap line(s) created in Item Journal Batch %2 for user review.', Comment = '%1 = Number of lines, %2 = Batch name';
@@ -97,8 +98,9 @@ codeunit 50113 "IP Scrap Posting"
             ItemJournalLine.Description := CopyStr(StrSubstNo(ScrapLineDescTxt, InboundEntry."Message ID"), 1, MaxStrLen(ItemJournalLine.Description));
         ItemJournalLine.Insert(true);
 
-        if ScrapLine."Lot No." <> '' then
-            AssignLot(ItemJournalLine, ScrapLine."Lot No.");
+        // Lot rule: physical lots are never used; a lot-tracked item is always scrapped under XXXX.
+        if PhantomLotMgt.IsPhantomLotApplicable(ScrapLine."Item No.") then
+            AssignLot(ItemJournalLine, PhantomLotMgt.GetPhantomLotNo());
     end;
 
     /// <summary>

@@ -17,21 +17,16 @@ codeunit 50112 "IP Phantom Lot Mgt"
         AssignedTxt: Label 'Phantom lot %1 assigned to %2 (current output quantity) on AO %3. Filler lot %4 kept for audit only.', Comment = '%1 = Phantom lot, %2 = Quantity, %3 = AO No., %4 = Filler lot';
 
     /// <summary>
-    /// Returns true when phantom lot processing applies: enabled on Company Information and the
-    /// item is marked Phantom Lot Covered.
+    /// Returns true when phantom lot processing applies: always for a lot-tracked item. Physical
+    /// lots are never used for BC item tracking.
     /// </summary>
     /// Comment - Functional Design Document for ICR-MRP integration v3 - 5.10 Phantom Lot Assignment (covered finished good)
+    /// Comment - Functional Design Document for ICR - Inventory Orchestration - Lot rule: always XXXX for lot-tracked items
     procedure IsPhantomLotApplicable(ItemNo: Code[20]): Boolean
-    var
-        CompanyInformation: Record "Company Information";
-        Item: Record Item;
     begin
-        CompanyInformation.Get();
-        if not CompanyInformation."IP Phantom Lot Enabled" then
-            exit(false);
-        if not Item.Get(ItemNo) then
-            exit(false);
-        exit(Item."IP Phantom Lot Covered");
+        // Business rule: physical lots are never used. Every lot-tracked item (lot-specific Item
+        // Tracking Code, e.g. LOTONLY) always uses the phantom lot (XXXX).
+        exit(IsLotTracked(ItemNo));
     end;
 
     /// <summary>
